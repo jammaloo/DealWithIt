@@ -1,4 +1,4 @@
-// Deal With It — BlazeFace (FaceDetector) pipeline.
+// Deal With It — BlazeFace full-range (FaceDetector) pipeline.
 //
 // Eye keypoints are detected once per image (normalized [0,1] coords) and
 // cached; resizes only re-project them onto the displayed size.
@@ -12,7 +12,7 @@ const GLASSES_PADDING = 1.15;      // displayed lens distance = eye distance * t
 const LENS_CENTRE_Y_FRAC = 0.625;  // lens centres at 25/40 of sprite height
 
 const WASM_PATH = 'scripts/vendor/mediapipe/wasm';
-const MODEL_PATH = 'models/blaze_face_short_range.tflite';
+const MODEL_PATH = 'models/blaze_face_full_range.tflite'; // full-range: short-range misses faces at group-photo scale (scores 0.1-0.4)
 const VISION_BUNDLE = 'scripts/vendor/mediapipe/vision_bundle.js'; // .js, not .mjs: nginx serves .mjs as application/octet-stream, which module loading rejects
 const MAX_DETECT_PX = 1280;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -140,7 +140,7 @@ async function loadDetector() {
             const options = (delegate) => ({
                 baseOptions: { modelAssetPath: MODEL_PATH, delegate },
                 runningMode: 'IMAGE',
-                minDetectionConfidence: 0.5,
+                minDetectionConfidence: 0.3, // group/webcam tiles often score 0.3-0.5 on full-range
                 minSuppressionThreshold: 0.3,
             });
             // Firefox's WebGL rejects MediaPipe's GPU-delegate readback

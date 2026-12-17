@@ -1,7 +1,7 @@
 # DealWithIt
 
 Drop (or paste) a photo and it puts pixel sunglasses over the faces.
-Runs entirely in the browser with MediaPipe FaceDetector (BlazeFace).
+Runs entirely in the browser with MediaPipe FaceDetector (BlazeFace full-range).
 
 ## Run
 
@@ -32,7 +32,7 @@ Then open http://127.0.0.1:8811/
 | Asset | Source | Version |
 |---|---|---|
 | `scripts/vendor/mediapipe/vision_bundle.js`, `wasm/vision_wasm_internal.{js,wasm}` | `@mediapipe/tasks-vision` npm package | 1.4.0 |
-| `models/blaze_face_short_range.tflite` | `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite` | float16 v1, sha256 `b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f` |
+| `models/blaze_face_full_range.tflite` | `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite` | float16 v1, sha256 `3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b` |
 
 Licences for the bundle are alongside it in `scripts/vendor/mediapipe/`
 (`LICENSE`, `NOTICE`).
