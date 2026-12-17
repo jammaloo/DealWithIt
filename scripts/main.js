@@ -13,7 +13,7 @@ const LENS_CENTRE_Y_FRAC = 0.625;  // lens centres at 25/40 of sprite height
 
 const WASM_PATH = 'scripts/vendor/mediapipe/wasm';
 const MODEL_PATH = 'models/blaze_face_short_range.tflite';
-const VISION_BUNDLE = 'scripts/vendor/mediapipe/vision_bundle.mjs';
+const VISION_BUNDLE = 'scripts/vendor/mediapipe/vision_bundle.js'; // .js, not .mjs: nginx serves .mjs as application/octet-stream, which module loading rejects
 const MAX_DETECT_PX = 1280;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 

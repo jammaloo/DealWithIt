@@ -31,14 +31,14 @@ Then open http://127.0.0.1:8811/
 
 | Asset | Source | Version |
 |---|---|---|
-| `scripts/vendor/mediapipe/vision_bundle.mjs`, `wasm/vision_wasm_internal.{js,wasm}` | `@mediapipe/tasks-vision` npm package | 1.4.0 |
+| `scripts/vendor/mediapipe/vision_bundle.js`, `wasm/vision_wasm_internal.{js,wasm}` | `@mediapipe/tasks-vision` npm package | 1.4.0 |
 | `models/blaze_face_short_range.tflite` | `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite` | float16 v1, sha256 `b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f` |
 
 Licences for the bundle are alongside it in `scripts/vendor/mediapipe/`
 (`LICENSE`, `NOTICE`).
 
 To update: download a newer `@mediapipe/tasks-vision` tarball, drop in
-`vision_bundle.mjs` + `wasm/vision_wasm_internal.*`, and replace the
+`vision_bundle.js` + `wasm/vision_wasm_internal.*`, and replace the
 `.tflite` file, then update the table above.
 
 ## Notes
@@ -49,3 +49,12 @@ To update: download a newer `@mediapipe/tasks-vision` tarball, drop in
   (single fetch, 10 MB cap, host validation). It is an open proxy by
   design for this toy app — don't expose it on a public server without
   understanding that, or delete the file and drop the feature.
+
+## Deployment note (nginx)
+
+The bundle ships as `vision_bundle.js` (not `.mjs`) because nginx's
+default `mime.types` has no `.mjs` entry and serves it as
+`application/octet-stream`, which browsers refuse for module scripts
+(Firefox: *"blocked because of a disallowed MIME type"*). Prefer the
+proper fix server-side — see `nginx-mime-fix.conf` — and the `.js` name
+keeps the app working either way.
