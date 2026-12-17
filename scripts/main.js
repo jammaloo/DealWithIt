@@ -1,29 +1,26 @@
-// Deal With It — FaceLandmarker pipeline.
+// Deal With It — BlazeFace (FaceDetector) pipeline.
 //
-// Landmarks are detected once per image (normalized [0,1] coords) and
+// Eye keypoints are detected once per image (normalized [0,1] coords) and
 // cached; resizes only re-project them onto the displayed size.
-// Inter-iris distance maps to the sprite's lens-centre distance
-// (104px of 208), so the sprite width = irisDist * (208/104) * padding.
+// Inter-eye distance maps to the sprite's lens-centre distance
+// (104px of 208), so the sprite width = eyeDist * (208/104) * padding.
 const GLASSES_SPRITE_W = 208;
 const GLASSES_SPRITE_H = 40;
 const LENS_CENTRE_DIST = 104;      // px between lens centres in the sprite (155.5-51.5)
 const LENS_MID_X_FRAC = 103.5 / GLASSES_SPRITE_W; // lens midpoint, fraction of sprite width
-const GLASSES_PADDING = 1.15;      // displayed lens distance = iris distance * this
+const GLASSES_PADDING = 1.15;      // displayed lens distance = eye distance * this
 const LENS_CENTRE_Y_FRAC = 0.625;  // lens centres at 25/40 of sprite height
 
 const WASM_PATH = 'scripts/vendor/mediapipe/wasm';
-const MODEL_PATH = 'models/face_landmarker.task';
+const MODEL_PATH = 'models/blaze_face_short_range.tflite';
 const VISION_BUNDLE = 'scripts/vendor/mediapipe/vision_bundle.mjs';
 const MAX_DETECT_PX = 1280;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
-// MediaPipe FaceLandmarker (478 landmarks). Subject's left/right.
-// Iris centres: left 468, right 473. Eye centres are averages of the
-// eyelid contours (see face_landmarks_connections.ts).
-const LEFT_IRIS = 468;
-const RIGHT_IRIS = 473;
-const LEFT_EYE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 246, 161, 160, 159, 158, 157, 173];
-const RIGHT_EYE = [263, 249, 390, 373, 374, 380, 381, 382, 362, 466, 388, 387, 386, 385, 384, 398];
+// FaceDetector keypoint order (docs: keypoints[0] = right eye,
+// keypoints[1] = left eye, from the viewer's perspective).
+const RIGHT_EYE_KP = 0;
+const LEFT_EYE_KP = 1;
 
 const input = document.getElementById('image');
 const overlay = document.getElementById('overlay');
@@ -31,8 +28,8 @@ const headline = document.getElementById('dealWithIt');
 const dropZone = document.getElementById('dropZone');
 const statusEl = document.getElementById('status');
 
-let landmarker = null;
-let landmarkerPromise = null;
+let detector = null;
+let detectorPromise = null;
 let glassesEls = []; // tracked separately: #overlay's first child is #image itself
 let cachedFaces = null;   // [{left:{x,y}, right:{x,y}}] normalized, per current image
 let currentSource = null; // identity of the image cachedFaces belongs to
@@ -44,17 +41,20 @@ function setStatus(text, isError = false) {
     statusEl.classList.toggle('is-error', isError);
 }
 
-function meanPoint(landmarks, indices) {
-    let x = 0, y = 0;
-    for (const i of indices) { x += landmarks[i].x; y += landmarks[i].y; }
-    return { x: x / indices.length, y: y / indices.length };
-}
-
-function eyeCentres(landmarks) {
-    if (landmarks.length > RIGHT_IRIS) {
-        return { left: landmarks[LEFT_IRIS], right: landmarks[RIGHT_IRIS] };
+// Detection -> [{left:{x,y}, right:{x,y}}] normalized eye centres.
+// Keypoints are order-independent on screen: we take the leftmost
+// eye as `left` so placement is correct regardless of label order.
+function eyesFromDetections(result) {
+    const faces = [];
+    for (const d of result.detections || []) {
+        const kp = d.keypoints || [];
+        if (kp.length <= LEFT_EYE_KP) continue;
+        const a = kp[RIGHT_EYE_KP], b = kp[LEFT_EYE_KP];
+        const left = a.x <= b.x ? a : b;
+        const right = a.x <= b.x ? b : a;
+        faces.push({ left: { x: left.x, y: left.y }, right: { x: right.x, y: right.y } });
     }
-    return { left: meanPoint(landmarks, LEFT_EYE), right: meanPoint(landmarks, RIGHT_EYE) };
+    return faces;
 }
 
 // Pure geometry: normalized eye centres + displayed image size -> CSS box
@@ -65,8 +65,8 @@ function glassesBox(left, right, displayW, displayH) {
     const lx = left.x * displayW, ly = left.y * displayH;
     const rx = right.x * displayW, ry = right.y * displayH;
     const dx = rx - lx, dy = ry - ly;
-    const irisDist = Math.hypot(dx, dy);
-    const width = irisDist * (GLASSES_SPRITE_W / LENS_CENTRE_DIST) * GLASSES_PADDING;
+    const eyeDist = Math.hypot(dx, dy);
+    const width = eyeDist * (GLASSES_SPRITE_W / LENS_CENTRE_DIST) * GLASSES_PADDING;
     const height = width * (GLASSES_SPRITE_H / GLASSES_SPRITE_W);
     const angleDeg = Math.atan2(dy, dx) * 180 / Math.PI; // (-180, 180]
     const midX = (lx + rx) / 2, midY = (ly + ry) / 2;
@@ -131,33 +131,42 @@ function showFaces() {
     headline.classList.toggle('show', cachedFaces.length > 0);
 }
 
-async function loadLandmarker() {
-    if (landmarker) return landmarker;
-    if (!landmarkerPromise) {
-        landmarkerPromise = (async () => {
-            const { FilesetResolver, FaceLandmarker } = await import(new URL(VISION_BUNDLE, document.baseURI).href);
+async function loadDetector() {
+    if (detector) return detector;
+    if (!detectorPromise) {
+        detectorPromise = (async () => {
+            const { FilesetResolver, FaceDetector } = await import(new URL(VISION_BUNDLE, document.baseURI).href);
             const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
             const options = (delegate) => ({
                 baseOptions: { modelAssetPath: MODEL_PATH, delegate },
                 runningMode: 'IMAGE',
-                numFaces: 8,
-                outputFaceBlendshapes: false,
-                outputFacialTransformationMatrixes: false,
-                minFaceDetectionConfidence: 0.5,
-                minFacePresenceConfidence: 0.5,
+                minDetectionConfidence: 0.5,
+                minSuppressionThreshold: 0.3,
             });
+            // Firefox's WebGL rejects MediaPipe's GPU-delegate readback
+            // (readPixels RED/FLOAT vs R32F framebuffer) — the CPU
+            // delegate is the known-good path there. Note the tasks
+            // still need a WebGL context for image pre/post-processing.
+            const isFirefox = /firefox/i.test(navigator.userAgent);
+            if (isFirefox) {
+                try {
+                    return await FaceDetector.createFromOptions(vision, options('CPU'));
+                } catch (cpuErr) {
+                    console.warn('CPU delegate failed on Firefox, trying GPU', cpuErr);
+                }
+            }
             try {
-                return await FaceLandmarker.createFromOptions(vision, options('GPU'));
+                return await FaceDetector.createFromOptions(vision, options('GPU'));
             } catch (gpuErr) {
                 console.warn('GPU delegate unavailable, falling back to CPU', gpuErr);
-                return await FaceLandmarker.createFromOptions(vision, options('CPU'));
+                return await FaceDetector.createFromOptions(vision, options('CPU'));
             }
         })();
     }
     try {
-        return await landmarkerPromise;
+        return await detectorPromise;
     } catch (err) {
-        landmarkerPromise = null; // allow retry
+        detectorPromise = null; // allow retry
         throw err;
     }
 }
@@ -171,7 +180,9 @@ function makeDetectionCanvas(source, srcW, srcH) {
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
-    canvas.getContext('2d').drawImage(source, 0, 0, w, h);
+    // MediaPipe reads the canvas back via WebGL/readPixels on every
+    // inference, so hint it to keep a CPU-readable backing store.
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(source, 0, 0, w, h);
     return canvas;
 }
 
@@ -179,12 +190,12 @@ async function detectOnSource(source, srcW, srcH) {
     const myRequest = ++requestSeq;
     setStatus('Looking for faces…');
     try {
-        const lm = await loadLandmarker();
+        const det = await loadDetector();
         if (myRequest !== requestSeq) return;
         const canvas = makeDetectionCanvas(source, srcW, srcH);
-        const result = lm.detect(canvas);
+        const result = det.detect(canvas);
         if (myRequest !== requestSeq) return;
-        cachedFaces = (result.faceLandmarks || []).map(eyeCentres);
+        cachedFaces = eyesFromDetections(result);
         showFaces();
         if (cachedFaces.length === 0) {
             setStatus('No face found in this image. Try a clearer, front-facing photo.');
